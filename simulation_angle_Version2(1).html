@@ -1,0 +1,425 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Simulation Angle d'incidence</title>
+<style>
+  * { margin: 0; padding: 0; box-sizing: border-box; }
+  body {
+    background: rgb(244, 240, 234);
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    min-height: 100vh;
+    padding: 24px;
+    font-family: 'Segoe UI', Arial, sans-serif;
+    -webkit-font-smoothing: antialiased;
+  }
+  .main {
+    display: flex;
+    gap: 36px;
+    flex-wrap: wrap;
+    justify-content: center;
+    align-items: flex-start;
+  }
+  canvas { border-radius: 10px; display: block; }
+  .right {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 18px;
+  }
+  .slider-box { text-align: center; }
+  .slider-box label {
+    font-size: 1rem;
+    font-weight: 600;
+    color: #444;
+  }
+  input[type="range"] {
+    width: 320px;
+    margin-top: 8px;
+    accent-color: #c07028;
+    height: 6px;
+  }
+  .angle-display {
+    font-size: 3.2rem;
+    font-weight: 700;
+    color: #222;
+    text-align: center;
+    line-height: 1.1;
+  }
+  .angle-display small {
+    font-size: 1rem;
+    font-weight: 400;
+    color: #888;
+  }
+  .params {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 12px 24px;
+    background: #fff;
+    border-radius: 12px;
+    padding: 18px 26px;
+    box-shadow: 0 2px 10px rgba(0,0,0,0.07);
+  }
+  .param { text-align: center; }
+  .param .val { font-size: 1.6rem; font-weight: 700; }
+  .param .lbl {
+    font-size: 0.78rem;
+    color: #888;
+    text-transform: uppercase;
+    letter-spacing: 0.4px;
+    margin-top: 2px;
+  }
+  .color-power .val { color: #c07028; }
+  .color-cos .val   { color: #2a7ab5; }
+  .color-surf .val  { color: #38a858; }
+  .color-loss .val  { color: #d04040; }
+</style>
+</head>
+<body>
+
+<div class="main">
+  <canvas id="cv"></canvas>
+  <div class="right">
+    <div class="angle-display">
+      <div id="angleTxt">0°</div>
+      <small>angle d'incidence θ</small>
+    </div>
+    <div class="slider-box">
+      <label for="sliderAngle">Faire varier l'angle</label><br>
+      <input type="range" id="sliderAngle" min="0" max="90" value="0" step="1">
+    </div>
+    <div class="params">
+      <div class="param color-cos">
+        <div class="val" id="cosVal">1.000</div>
+        <div class="lbl">cos(θ)</div>
+      </div>
+      <div class="param color-power">
+        <div class="val" id="powerVal">100 %</div>
+        <div class="lbl">Puissance reçue</div>
+      </div>
+      <div class="param color-surf">
+        <div class="val" id="surfVal">100 %</div>
+        <div class="lbl">Surface effective</div>
+      </div>
+      <div class="param color-loss">
+        <div class="val" id="lossVal">0 %</div>
+        <div class="lbl">Perte</div>
+      </div>
+    </div>
+    <canvas id="cvGraph"></canvas>
+  </div>
+</div>
+
+<script>
+// ── Hi-DPI fix ──────────────────────────────────────
+function setupCanvas(canvas, w, h) {
+  const dpr = window.devicePixelRatio || 1;
+  canvas.width = w * dpr;
+  canvas.height = h * dpr;
+  canvas.style.width = w + 'px';
+  canvas.style.height = h + 'px';
+  const c = canvas.getContext('2d');
+  c.scale(dpr, dpr);
+  return c;
+}
+
+const CW = 520, CH = 540;
+const GW = 340, GH = 210;
+
+const ctx  = setupCanvas(document.getElementById('cv'), CW, CH);
+const ctxG = setupCanvas(document.getElementById('cvGraph'), GW, GH);
+
+const slider = document.getElementById('sliderAngle');
+const BG = 'rgb(244,240,234)';
+
+const PANEL_CX = 260, PANEL_CY = 320;
+const PANEL_LEN = 200;
+const RAY_COUNT = 16;
+const RAY_SPACING = 14;
+
+let angle = 0;
+function toRad(d) { return d * Math.PI / 180; }
+
+function update() {
+  angle = parseInt(slider.value);
+  const theta = toRad(angle);
+  const cosA = Math.cos(theta);
+
+  document.getElementById('angleTxt').textContent = angle + '°';
+  document.getElementById('cosVal').textContent = cosA.toFixed(3);
+  document.getElementById('powerVal').textContent = Math.round(cosA * 100) + ' %';
+  document.getElementById('surfVal').textContent = Math.round(cosA * 100) + ' %';
+  document.getElementById('lossVal').textContent = Math.round((1 - cosA) * 100) + ' %';
+
+  drawScene(theta, cosA);
+  drawGraph(angle);
+}
+
+function drawScene(theta, cosA) {
+  ctx.clearRect(0, 0, CW, CH);
+  ctx.fillStyle = BG;
+  ctx.fillRect(0, 0, CW, CH);
+
+  const sinA = Math.sin(theta);
+  const halfLen = PANEL_LEN / 2;
+
+  // Panel endpoints
+  const px1 = PANEL_CX - halfLen * Math.cos(theta);
+  const py1 = PANEL_CY - halfLen * sinA;
+  const px2 = PANEL_CX + halfLen * Math.cos(theta);
+  const py2 = PANEL_CY + halfLen * sinA;
+
+  // Normal
+  const nLen = 65;
+  const nx = PANEL_CX + nLen * sinA;
+  const ny = PANEL_CY - nLen * Math.cos(theta);
+
+  ctx.setLineDash([5, 5]);
+  ctx.strokeStyle = '#2a7ab5';
+  ctx.lineWidth = 2;
+  ctx.beginPath();
+  ctx.moveTo(PANEL_CX, PANEL_CY);
+  ctx.lineTo(nx, ny);
+  ctx.stroke();
+  ctx.setLineDash([]);
+
+  ctx.fillStyle = '#2a7ab5';
+  ctx.font = 'bold 14px Segoe UI, Arial, sans-serif';
+  ctx.textAlign = 'center';
+  ctx.fillText('normale', nx + 18 * sinA, ny - 10);
+
+  // Theta arc
+  if (angle > 2) {
+    const arcR = 38;
+    const normalAngle = Math.atan2(sinA, -(Math.cos(theta)));
+    const rayAngle = -Math.PI / 2;
+    ctx.strokeStyle = '#c07028';
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.arc(PANEL_CX, PANEL_CY, arcR, rayAngle, normalAngle, false);
+    ctx.stroke();
+
+    const midA = (rayAngle + normalAngle) / 2;
+    ctx.fillStyle = '#c07028';
+    ctx.font = 'bold 16px Segoe UI, Arial, sans-serif';
+    ctx.fillText('θ', PANEL_CX + (arcR + 16) * Math.cos(midA), PANEL_CY + (arcR + 16) * Math.sin(midA) + 2);
+  }
+
+  // Rays
+  const effectiveW = PANEL_LEN * cosA;
+  const totalRayW = (RAY_COUNT - 1) * RAY_SPACING;
+  const rayStartX = PANEL_CX - totalRayW / 2;
+  const panelMinX = Math.min(px1, px2);
+  const panelMaxX = Math.max(px1, px2);
+
+  for (let i = 0; i < RAY_COUNT; i++) {
+    const rx = rayStartX + i * RAY_SPACING;
+    const hits = rx >= panelMinX && rx <= panelMaxX;
+
+    let hitY = CH;
+    if (hits && Math.abs(px2 - px1) > 0.1) {
+      const t = (rx - px1) / (px2 - px1);
+      hitY = py1 + t * (py2 - py1);
+    }
+
+    const rayTop = 36;
+
+    if (hits) {
+      ctx.strokeStyle = '#e8b800';
+      ctx.lineWidth = 3;
+      ctx.globalAlpha = 0.9;
+      ctx.beginPath();
+      ctx.moveTo(rx, rayTop);
+      ctx.lineTo(rx, hitY);
+      ctx.stroke();
+      ctx.globalAlpha = 1;
+
+      ctx.beginPath();
+      ctx.arc(rx, hitY, 4, 0, Math.PI * 2);
+      ctx.fillStyle = '#38a858';
+      ctx.fill();
+    } else {
+      ctx.strokeStyle = '#d04040';
+      ctx.lineWidth = 2.5;
+      ctx.globalAlpha = 0.3;
+      ctx.beginPath();
+      ctx.moveTo(rx, rayTop);
+      ctx.lineTo(rx, CH);
+      ctx.stroke();
+      ctx.globalAlpha = 1;
+    }
+
+    // Arrow
+    ctx.fillStyle = hits ? '#e8b800' : '#d04040';
+    ctx.globalAlpha = hits ? 0.9 : 0.3;
+    ctx.beginPath();
+    ctx.moveTo(rx, rayTop + 12);
+    ctx.lineTo(rx - 4, rayTop);
+    ctx.lineTo(rx + 4, rayTop);
+    ctx.closePath();
+    ctx.fill();
+    ctx.globalAlpha = 1;
+  }
+
+  // Panel (drawn on top)
+  ctx.lineWidth = 7;
+  ctx.strokeStyle = '#1e3f5a';
+  ctx.lineCap = 'round';
+  ctx.beginPath();
+  ctx.moveTo(px1, py1);
+  ctx.lineTo(px2, py2);
+  ctx.stroke();
+  ctx.lineWidth = 4;
+  ctx.strokeStyle = '#3a7fc1';
+  ctx.beginPath();
+  ctx.moveTo(px1, py1);
+  ctx.lineTo(px2, py2);
+  ctx.stroke();
+
+  // Panel label
+  ctx.fillStyle = '#1e3f5a';
+  ctx.font = 'bold 13px Segoe UI, Arial, sans-serif';
+  ctx.textAlign = 'center';
+  const lx = -26 * sinA;
+  const ly = 26 * Math.cos(theta);
+  ctx.fillText('PANNEAU', PANEL_CX + lx, PANEL_CY + ly + 16);
+
+  // Surface effective bracket
+  if (cosA > 0.02) {
+    const bY = PANEL_CY + 65 + 24 * sinA;
+    const eL = PANEL_CX - effectiveW / 2;
+    const eR = PANEL_CX + effectiveW / 2;
+    ctx.strokeStyle = '#38a858';
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.moveTo(eL, bY - 6);
+    ctx.lineTo(eL, bY);
+    ctx.lineTo(eR, bY);
+    ctx.lineTo(eR, bY - 6);
+    ctx.stroke();
+    ctx.fillStyle = '#38a858';
+    ctx.font = 'bold 12px Segoe UI, Arial, sans-serif';
+    ctx.textAlign = 'center';
+    ctx.fillText('surface effective : ' + Math.round(cosA * 100) + ' %', PANEL_CX, bY + 18);
+  }
+
+  // Formula
+  ctx.fillStyle = '#666';
+  ctx.font = '14px Segoe UI, Arial, sans-serif';
+  ctx.textAlign = 'center';
+  ctx.fillText('P = P_max × cos(θ)', CW / 2, CH - 14);
+}
+
+function drawGraph(currentAngle) {
+  ctxG.clearRect(0, 0, GW, GH);
+  ctxG.fillStyle = '#fff';
+  ctxG.fillRect(0, 0, GW, GH);
+  ctxG.strokeStyle = '#ddd';
+  ctxG.lineWidth = 1;
+  ctxG.strokeRect(0, 0, GW, GH);
+
+  const pad = { l: 46, r: 18, t: 22, b: 34 };
+  const gw = GW - pad.l - pad.r;
+  const gh = GH - pad.t - pad.b;
+
+  // Axes
+  ctxG.strokeStyle = '#bbb';
+  ctxG.lineWidth = 1.5;
+  ctxG.beginPath();
+  ctxG.moveTo(pad.l, pad.t);
+  ctxG.lineTo(pad.l, pad.t + gh);
+  ctxG.lineTo(pad.l + gw, pad.t + gh);
+  ctxG.stroke();
+
+  // Axis labels
+  ctxG.fillStyle = '#888';
+  ctxG.font = 'bold 11px Segoe UI, Arial, sans-serif';
+  ctxG.textAlign = 'center';
+  ctxG.fillText('Angle θ (°)', pad.l + gw / 2, GH - 6);
+  ctxG.save();
+  ctxG.translate(14, pad.t + gh / 2);
+  ctxG.rotate(-Math.PI / 2);
+  ctxG.fillText('P / P_max', 0, 0);
+  ctxG.restore();
+
+  // Ticks X
+  ctxG.fillStyle = '#aaa';
+  ctxG.font = '10px Segoe UI, Arial, sans-serif';
+  ctxG.textAlign = 'center';
+  for (let a = 0; a <= 90; a += 15) {
+    const x = pad.l + (a / 90) * gw;
+    ctxG.fillText(a + '°', x, pad.t + gh + 15);
+    if (a > 0) {
+      ctxG.strokeStyle = '#eee';
+      ctxG.lineWidth = 1;
+      ctxG.beginPath();
+      ctxG.moveTo(x, pad.t);
+      ctxG.lineTo(x, pad.t + gh);
+      ctxG.stroke();
+    }
+  }
+  // Ticks Y
+  ctxG.textAlign = 'right';
+  for (let p = 0; p <= 100; p += 25) {
+    const y = pad.t + gh - (p / 100) * gh;
+    ctxG.fillText(p + ' %', pad.l - 6, y + 4);
+  }
+
+  // Cosine curve
+  ctxG.strokeStyle = '#2a7ab5';
+  ctxG.lineWidth = 2.5;
+  ctxG.beginPath();
+  for (let a = 0; a <= 90; a++) {
+    const x = pad.l + (a / 90) * gw;
+    const y = pad.t + gh - Math.cos(a * Math.PI / 180) * gh;
+    if (a === 0) ctxG.moveTo(x, y); else ctxG.lineTo(x, y);
+  }
+  ctxG.stroke();
+
+  // Fill
+  ctxG.fillStyle = 'rgba(192,112,40,0.1)';
+  ctxG.beginPath();
+  ctxG.moveTo(pad.l, pad.t + gh);
+  for (let a = 0; a <= currentAngle; a++) {
+    const x = pad.l + (a / 90) * gw;
+    const y = pad.t + gh - Math.cos(a * Math.PI / 180) * gh;
+    ctxG.lineTo(x, y);
+  }
+  ctxG.lineTo(pad.l + (currentAngle / 90) * gw, pad.t + gh);
+  ctxG.closePath();
+  ctxG.fill();
+
+  // Point
+  const cx = pad.l + (currentAngle / 90) * gw;
+  const cy = pad.t + gh - Math.cos(currentAngle * Math.PI / 180) * gh;
+
+  ctxG.setLineDash([4, 4]);
+  ctxG.strokeStyle = 'rgba(192,112,40,0.5)';
+  ctxG.lineWidth = 1.5;
+  ctxG.beginPath();
+  ctxG.moveTo(cx, cy);
+  ctxG.lineTo(cx, pad.t + gh);
+  ctxG.stroke();
+  ctxG.beginPath();
+  ctxG.moveTo(cx, cy);
+  ctxG.lineTo(pad.l, cy);
+  ctxG.stroke();
+  ctxG.setLineDash([]);
+
+  ctxG.beginPath();
+  ctxG.arc(cx, cy, 7, 0, Math.PI * 2);
+  ctxG.fillStyle = '#c07028';
+  ctxG.fill();
+  ctxG.strokeStyle = '#fff';
+  ctxG.lineWidth = 2.5;
+  ctxG.stroke();
+}
+
+slider.addEventListener('input', update);
+update();
+</script>
+</body>
+</html>
